@@ -1,6 +1,8 @@
 //! CLI definition and entrypoint to executable
 
-use alloy_provider::{network::AnyNetwork, Provider, ProviderBuilder};
+mod retry;
+
+use alloy_provider::{network::AnyNetwork, Provider};
 use alloy_rpc_types::SyncStatus;
 use clap::Parser;
 use rpc_tester::{
@@ -114,14 +116,8 @@ async fn main() -> eyre::Result<()> {
 
     let args = CliArgs::parse();
 
-    let rpc1 = ProviderBuilder::new()
-        .disable_recommended_fillers()
-        .network::<AnyNetwork>()
-        .connect_http(args.rpc1.clone());
-    let rpc2 = ProviderBuilder::new()
-        .disable_recommended_fillers()
-        .network::<AnyNetwork>()
-        .connect_http(args.rpc2.clone());
+    let rpc1 = retry::provider(args.rpc1.clone());
+    let rpc2 = retry::provider(args.rpc2.clone());
 
     let block_range =
         wait_for_readiness(&rpc1, &rpc2, args.num_blocks, Duration::from_secs(args.timeout))

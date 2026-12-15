@@ -3490,12 +3490,17 @@ dependencies = [
 name = "rpc-tester-cli"
 version = "1.0.0"
 dependencies = [
+ "alloy-json-rpc",
  "alloy-provider",
+ "alloy-rpc-client",
  "alloy-rpc-types",
+ "alloy-transport",
  "clap",
  "eyre",
+ "reqwest",
  "rpc-tester",
  "tokio",
+ "tower",
  "tracing",
  "tracing-subscriber",
  "url",
