@@ -234,8 +234,9 @@ where
                 let estimate_args = call_args.clone();
                 let access_list_args = call_args.clone();
                 // Tempo's simulation adds the metadata of every TIP-20 token in the logs.
+                let simulate_request = simulate_call_request_json(&request, &tx_json);
                 let tempo_simulate_args = (
-                    serde_json::json!({ "blockStateCalls": [{ "calls": [request.clone()] }] }),
+                    serde_json::json!({ "blockStateCalls": [{ "calls": [simulate_request.clone()] }] }),
                     parent,
                 );
                 // The traced replays cover the tracers on a call, which has no receipt to fill
@@ -291,7 +292,7 @@ where
                     // synthetic transfer logs that `eth_call` does not return.
                     let simulate_args = (
                         serde_json::json!({
-                            "blockStateCalls": [{ "calls": [request] }],
+                            "blockStateCalls": [{ "calls": [simulate_request] }],
                             "traceTransfers": true,
                         }),
                         parent,
@@ -859,6 +860,23 @@ fn call_request_json(tx: &serde_json::Value) -> serde_json::Value {
     }
     request.insert("gasPrice".to_string(), serde_json::Value::String("0x0".to_string()));
     serde_json::Value::Object(request)
+}
+
+/// Builds a simulation request from a [`call_request_json`] request, pinning the transaction's own
+/// nonce when it uses a non-protocol nonce key.
+///
+/// Simulation derives each call's transaction hash from its nonce, and clients fill an omitted
+/// nonce differently for nonce-keyed calls: older Tempo uses the sender's protocol nonce, newer
+/// Tempo (tempoxyz/tempo#9658) the lane's nonce like `eth_call`. The transaction's own nonce is the
+/// lane nonce it ran with, so both sides simulate the same transaction.
+fn simulate_call_request_json(request: &JsonValue, tx: &JsonValue) -> JsonValue {
+    let mut request = request.clone();
+    let nonce_keyed =
+        request.get("nonceKey").and_then(JsonValue::as_str).is_some_and(|key| key != "0x0");
+    if let (true, Some(nonce)) = (nonce_keyed, tx.get("nonce").filter(|nonce| !nonce.is_null())) {
+        request["nonce"] = nonce.clone();
+    }
+    request
 }
 
 /// Builds a call request that pays the transaction's own fees, unlike [`call_request_json`], and
@@ -1650,6 +1668,29 @@ mod tests {
                 "maxPriorityFeePerGas": "0x0",
             })
         );
+    }
+
+    #[test]
+    fn simulation_pins_nonce_keyed_nonces() {
+        let tx = |nonce_key: JsonValue| {
+            json!({
+                "type": "0x76",
+                "from": "0xaa",
+                "nonce": "0x5",
+                "calls": [{ "to": "0xbb", "value": "0x0", "input": "0x01" }],
+                "nonceKey": nonce_key,
+            })
+        };
+        let simulate = |tx: &JsonValue| simulate_call_request_json(&call_request_json(tx), tx);
+
+        assert_eq!(simulate(&tx(json!("0x1")))["nonce"], json!("0x5"));
+        let expiring = tx(json!(format!("0x{}", "f".repeat(64))));
+        assert_eq!(simulate(&expiring)["nonce"], json!("0x5"));
+        // The protocol nonce is filled the same way by every client.
+        assert!(simulate(&tx(json!("0x0"))).get("nonce").is_none());
+        assert!(simulate(&tx(JsonValue::Null)).get("nonce").is_none());
+        let legacy = json!({ "type": "0x0", "from": "0xaa", "to": "0xbb", "nonce": "0x5" });
+        assert!(simulate(&legacy).get("nonce").is_none());
     }
 
     #[test]
