@@ -14,12 +14,18 @@ rpc-tester.workspace = true
 
 alloy-rpc-types.workspace = true
 alloy-provider.workspace = true
+alloy-json-rpc = "2.5.0"
+alloy-rpc-client = "2.5.0"
+alloy-transport = "2.5.0"
+reqwest = { version = "0.13", default-features = false }
+tower = { version = "0.5", features = ["retry", "util"] }
 
 url.workspace = true
 clap = { workspace = true, features = ["derive"] }
 eyre.workspace = true
 tokio = { workspace = true, default-features = false, features = [
     "rt-multi-thread",
+    "time",
 ] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
