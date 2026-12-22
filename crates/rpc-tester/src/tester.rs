@@ -710,6 +710,7 @@ where
                     if name == "eth_createAccessList" {
                         normalize_access_list_result(&mut rpc1);
                         normalize_access_list_result(&mut rpc2);
+                        ignore_failed_access_list_gas(&mut rpc1, &mut rpc2);
                     } else if matches!(name, "eth_simulateV1" | "tempo_simulateV1") {
                         normalize_simulated_call_errors(&mut rpc1);
                         normalize_simulated_call_errors(&mut rpc2);
@@ -776,6 +777,26 @@ fn normalize_access_list_result(value: &mut JsonValue) {
             .and_then(JsonValue::as_str)
             .cmp(&b.get("address").and_then(JsonValue::as_str))
     });
+}
+
+/// Drops `gasUsed` from two `eth_createAccessList` results that failed with the same error.
+///
+/// For failed calls, reth up to v2.12.1 reports the gas used without the returned access list,
+/// while geth and newer reth versions report the gas used with it applied.
+///
+/// TODO: remove once the reference nodes run a reth release that includes
+/// <https://github.com/paradigmxyz/reth/pull/29300>.
+fn ignore_failed_access_list_gas(rpc1: &mut JsonValue, rpc2: &mut JsonValue) {
+    let error = rpc1.get("error").and_then(JsonValue::as_str);
+    if error.is_none() || error != rpc2.get("error").and_then(JsonValue::as_str) {
+        return
+    }
+
+    for value in [rpc1, rpc2] {
+        if let Some(result) = value.as_object_mut() {
+            result.remove("gasUsed");
+        }
+    }
 }
 
 /// Normalizes Solidity panic revert messages inside `eth_simulateV1` and `tempo_simulateV1`
@@ -1743,6 +1764,35 @@ mod tests {
         });
         normalize_access_list_result(&mut other);
         assert_ne!(rpc1, other);
+    }
+
+    #[test]
+    fn ignores_access_list_gas_only_for_matching_errors() {
+        let result = |gas: &str, error: Option<&str>, address: &str| {
+            let mut value = json!({
+                "accessList": [{"address": address, "storageKeys": []}],
+                "gasUsed": gas,
+            });
+            if let Some(error) = error {
+                value["error"] = json!(error);
+            }
+            value
+        };
+        let matches = |mut rpc1: JsonValue, mut rpc2: JsonValue| {
+            ignore_failed_access_list_gas(&mut rpc1, &mut rpc2);
+            rpc1 == rpc2
+        };
+        let reverted = Some("execution reverted");
+
+        assert!(matches(result("0x9a06", reverted, "0xaa"), result("0x92fe", reverted, "0xaa")));
+        // The access list, the error and the gas of successful calls are still compared.
+        assert!(!matches(result("0x9a06", reverted, "0xaa"), result("0x9a06", reverted, "0xbb")));
+        assert!(!matches(
+            result("0x9a06", reverted, "0xaa"),
+            result("0x9a06", Some("out of gas"), "0xaa")
+        ));
+        assert!(!matches(result("0x9a06", reverted, "0xaa"), result("0x9a06", None, "0xaa")));
+        assert!(!matches(result("0x9a06", None, "0xaa"), result("0x92fe", None, "0xaa")));
     }
 
     #[test]
